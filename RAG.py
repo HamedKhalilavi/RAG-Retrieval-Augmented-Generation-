@@ -1,86 +1,173 @@
+# ===============================
+# 1. Load documents
+# ===============================
+
 from llama_index.core import SimpleDirectoryReader
 
-docs=SimpleDirectoryReader(input_dir='data').load_data()
-print(len(docs))
-
+docs = SimpleDirectoryReader(input_dir="data").load_data()
+print(f"Loaded documents: {len(docs)}")
 
 for doc in docs:
-    doc.text_template="Metadata:\n{metadata_str}\n---\ncontent:\n{content}"
-    if "page_lable" not in doc.excluded_embed_metadata_keys:
-        
-     doc.excluded_embed_metadata_keys.append("page_label")
-    4
-print('\nend_load data\n\n'+'-'*60+'\n')
+    doc.text_template = (
+        "Metadata:\n{metadata_str}\n"
+        "---\n"
+        "Content:\n{content}"
+    )
+
+    if "page_label" not in doc.excluded_embed_metadata_keys:
+        doc.excluded_embed_metadata_keys.append("page_label")
+
+print("\nEnd load data\n" + "-" * 60 + "\n")
 
 
+# ===============================
+# 2. LLM + Ingestion Pipeline
+# ===============================
 
-
-from  llama_index.llms.ollama import Ollama
-from  llama_index.core.extractors import TitleExtractor,QuestionsAnsweredExtractor   
-from  llama_index.core.node_parser import SentenceSplitter
-from  llama_index.core.ingestion import IngestionPipeline  
-    
-    
-    
-llm_transformations=Ollama(model="qwen2.5:7b",request_timeout=len(docs)*1200)
-
-text_splitter=SentenceSplitter(separator=" ",chunk_size=1024,chunk_overlap=128)
-title_extrator=TitleExtractor(llm=llm_transformations, nodes=5)
-qa_extractor=QuestionsAnsweredExtractor(llm=llm_transformations, questions=3)
-
-pipline=IngestionPipeline(
-    transformations=[text_splitter, title_extrator, qa_extractor]    
+from llama_index.llms.ollama import Ollama
+from llama_index.core.extractors import (
+    TitleExtractor,
+    QuestionsAnsweredExtractor,
 )
-nodes=pipline.run(documents=docs, in_place=True, show_progress=True)
+from llama_index.core.node_parser import SentenceSplitter
+from llama_index.core.ingestion import IngestionPipeline
 
-print('\nend_QA\n\n'+'-'*60+'\n')
+llm = Ollama(
+    model="qwen2.5:14b",
+    request_timeout=1200,
+)
 
+text_splitter = SentenceSplitter(
+    separator=" ",
+    chunk_size=1024,
+    chunk_overlap=128,
+)
+
+title_extractor = TitleExtractor(llm=llm)
+qa_extractor = QuestionsAnsweredExtractor(
+    llm=llm,
+    questions=3,
+)
+
+pipeline = IngestionPipeline(
+    transformations=[
+        text_splitter,
+        title_extractor,
+        qa_extractor,
+    ]
+)
+
+nodes = pipeline.run(
+    documents=docs,
+    in_place=True,
+    show_progress=True,
+)
+
+print("\nEnd QA & Ingestion\n" + "-" * 60 + "\n")
+
+
+# ===============================
+# 3. Embedding + Vector Index
+# ===============================
 
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.core import VectorStoreIndex
 
-hf_embeddings=HuggingFaceEmbedding(model_name="BAAI/bge-small-en-v1.5")
-index=VectorStoreIndex(nodes, embed_model=hf_embeddings)
+embed_model = HuggingFaceEmbedding(
+    model_name="BAAI/bge-small-en-v1.5"
+)
 
-llm_querying=Ollama(model="qwen2.5:7b",request_timeout=len(docs)*1200)
-query_engine=index.as_query_engine(llm=llm_querying)
+index = VectorStoreIndex(
+    nodes,
+    embed_model=embed_model,
+)
 
-response=query_engine.query("what is this article about?")
-print(response,'\n')
+query_engine = index.as_query_engine(llm=llm)
 
-print("\nEnd of script \n\n"+"-"*60+'\n')
+response = query_engine.query(
+    "What is this article about?"
+)
+
+print(response)
+print("\nEnd first query\n" + "-" * 60 + "\n")
+
+
+# ===============================
+# 4. Persist index to disk
+# ===============================
 
 index.storage_context.persist(persist_dir="vectors")
-print("Index successfully saved to 'vectors/'\n\n"+"-"60)
-
-from llama_index.core import StorageContext,load_index_from_storage
-
-storage_context=StorageContext.from_defaults(persist_dir="vectors")
-index_from_storage=load_index_from_storage(storage_context, embed_model=hf_embeddings)
-print("\n"+"Index load successfully\n"+"-"*60+"\n")
+print("Index saved to 'vectors/'\n" + "-" * 60 + "\n")
 
 
+# ===============================
+# 5. Load index from disk
+# ===============================
 
-qa=index_from_storage.as_query_engine(llm=llm_querying)
-response=qa.aquery("what is this article aboat?")
-print("\n"+"End_Response:","\n"+"-"*60+"\n")
+from llama_index.core import StorageContext, load_index_from_storage
 
+storage_context = StorageContext.from_defaults(
+    persist_dir="vectors"
+)
+
+index_from_storage = load_index_from_storage(
+    storage_context,
+    embed_model=embed_model,
+)
+
+print("Index loaded successfully\n" + "-" * 60 + "\n")
+
+qa_engine = index_from_storage.as_query_engine(llm=llm)
+
+response = qa_engine.query(
+    "What is this article about?"
+)
+
+print(response)
+print("\nEnd second query\n" + "-" * 60 + "\n")
+
+
+# ===============================
+# 6. ChromaDB Vector Store
+# ===============================
 
 import chromadb
 from llama_index.vector_stores.chroma import ChromaVectorStore
-from llama_index.core import StorageContext
-db=chromadb.PersistentClient(path="chroma_db")
-chroma_collection=db.get_or_create_collection("Deepseek")
-vector_store=ChromaVectorStore(chroma_collection=chroma_collection)
 
-storage_context=StorageContext.from_defaults(vector_store=vector_store)
-index=VectorStoreIndex(nodes, storage_context=storage_context, embed_model=hf_embeddings)
-query_engine=index.as_query_engine(llm=llm_querying)
-response=query_engine.aquery("what is this article about?")
-print(response,"\n"+"-"*60+"\n")
+chroma_client = chromadb.PersistentClient(
+    path="chroma_db"
+)
 
+collection = chroma_client.get_or_create_collection(
+    name="Deepseek"
+)
 
-response=query_engine.aquery("Just say the main headline of the article.")
-print(response,"\n"+"-"*60+"\n")
+vector_store = ChromaVectorStore(
+    chroma_collection=collection
+)
 
+storage_context = StorageContext.from_defaults(
+    vector_store=vector_store
+)
 
+index_chroma = VectorStoreIndex(
+    nodes,
+    storage_context=storage_context,
+    embed_model=embed_model,
+)
+
+query_engine = index_chroma.as_query_engine(llm=llm)
+
+response = query_engine.query(
+    "What is this article about?"
+)
+
+print(response)
+print("\n" + "-" * 60 + "\n")
+
+response = query_engine.query(
+    "Just say the main headline of the article."
+)
+
+print(response)
+print("\nEnd of script\n" + "-" * 60)
