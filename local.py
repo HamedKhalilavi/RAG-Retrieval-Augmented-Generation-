@@ -77,7 +77,7 @@ for node in nodes:
     })
 
 
-os.makedirs("ًًَQA", exist_ok=True)
+os.makedirs("QA", exist_ok=True)
 
 with open("QA/qa_dataset.json", "w", encoding="utf-8") as f:
     json.dump(qa_data, f, ensure_ascii=False, indent=2)
