@@ -1,4 +1,5 @@
 chroma_db/*
 data/*
 vectors/*
+QA/*
 online.py
